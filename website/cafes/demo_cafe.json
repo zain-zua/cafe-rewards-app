@@ -1,0 +1,113 @@
+{
+  "cafeId": "demo_cafe",
+  "name": "Demo Café",
+  "legalName": "Demo Café Ltd",
+  "firebaseProjectId": "your-prod-project-id",
+  "siteUrl": "https://democafe.example",
+  "tagline": "Your neighbourhood café",
+  "headline": "Good coffee, and a free one after every eight.",
+  "intro": "Collect a stamp with every drink on our free app. Eight stamps get you a free drink, and any extra stamps carry over.",
+  "description": "Demo Café on High Street, Your Town: fresh coffee, cakes and a free drink after every eight with our app. Opening times, menu and directions.",
+  "email": "hello@example.com",
+  "phone": null,
+  "currencySymbol": "£",
+  "currencyCode": "GBP",
+  "colors": {
+    "background": "#FBFAF6",
+    "surface": "#EEF0E4",
+    "ink": "#1F2419",
+    "inkMuted": "#5E6352",
+    "accent": "#5A6B2F"
+  },
+  "address": {
+    "street": "12 High Street",
+    "town": "Your Town",
+    "postcode": "AB1 2CD",
+    "country": "GB"
+  },
+  "hours": [
+    { "days": "Monday – Friday", "schemaDays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], "opens": "07:30", "closes": "17:00" },
+    { "days": "Saturday", "schemaDays": ["Saturday"], "opens": "08:30", "closes": "17:00" },
+    { "days": "Sunday", "schemaDays": ["Sunday"], "opens": "09:00", "closes": "15:00" }
+  ],
+  "rewards": {
+    "stampsPerReward": 8,
+    "steps": [
+      {
+        "title": "Get the free app",
+        "body": "Sign up with your email in under a minute. No card, no paper to lose."
+      },
+      {
+        "title": "Show your code",
+        "body": "Show your personal code at the till and get a stamp for every drink. It works without signal."
+      },
+      {
+        "title": "Enjoy a free drink",
+        "body": "Eight stamps get you a free drink. Any extra stamps carry over to your next card."
+      }
+    ]
+  },
+  "sampleMenu": [
+    {
+      "name": "Hot drinks",
+      "items": [
+        {
+          "name": "Latte",
+          "description": "Double shot with steamed milk",
+          "pricePence": 320,
+          "allergens": [
+            "milk"
+          ]
+        },
+        {
+          "name": "Flat white",
+          "pricePence": 310,
+          "allergens": [
+            "milk"
+          ]
+        },
+        {
+          "name": "Americano",
+          "pricePence": 260
+        }
+      ]
+    },
+    {
+      "name": "Food",
+      "items": [
+        {
+          "name": "Almond croissant",
+          "pricePence": 290,
+          "allergens": [
+            "gluten",
+            "nuts",
+            "milk",
+            "eggs"
+          ]
+        },
+        {
+          "name": "Banana bread",
+          "pricePence": 270,
+          "allergens": [
+            "gluten",
+            "eggs",
+            "milk"
+          ]
+        }
+      ]
+    }
+  ],
+  "sampleOffers": [
+    { "title": "2-for-1 lattes before 10am", "description": "Bring a friend, Monday to Friday." },
+    { "title": "Free cookie with any hot drink", "description": "Every weekend, while they last." }
+  ],
+  "showcase": { "insights": true },
+  "links": {
+    "appStore": null,
+    "googlePlay": null,
+    "webApp": null,
+    "privacy": null,
+    "instagram": null,
+    "facebook": null
+  }
+}

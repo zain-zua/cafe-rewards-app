@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fallback used if a flavor doesn't override it. Generic on purpose —
+         the base project stays café-agnostic; each
+         flavor's res/values/strings.xml (src/dev, src/prod) supplies the
+         real deployment name. -->
+    <string name="app_name">cafe_loyalty_app</string>
+</resources>

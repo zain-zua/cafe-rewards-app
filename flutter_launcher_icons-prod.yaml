@@ -1,0 +1,23 @@
+# App icon for the prod flavor (the café's real app), from the café's
+# artwork in branding/<cafeId>/. Regenerate after changing the artwork:
+#   dart run flutter_launcher_icons
+# iOS is added when the iPhone build is set up (needs a Mac).
+flutter_launcher_icons:
+  image_path: "branding/demo_cafe/icon.png"
+  android: "ic_launcher"
+  # Android 8+ shapes the icon itself (circle, squircle...): a background
+  # colour plus the cup on a transparent layer, kept inside the safe zone.
+  adaptive_icon_background: "#5A6B2F"
+  adaptive_icon_foreground: "branding/demo_cafe/icon_foreground.png"
+  # Android 13+ themed icons: the same cup, recoloured by the phone.
+  adaptive_icon_monochrome: "branding/demo_cafe/icon_foreground.png"
+  # The artwork is already sized for the safe zone, so no extra shrinking.
+  adaptive_icon_foreground_inset: 0
+  min_sdk_android: 21
+  ios: false
+  # The web app has no flavors, so only prod writes its icons.
+  web:
+    generate: true
+    image_path: "branding/demo_cafe/icon.png"
+    background_color: "#FBFAF6"
+    theme_color: "#5A6B2F"

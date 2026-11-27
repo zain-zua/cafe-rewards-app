@@ -1,0 +1,334 @@
+rules_version = '2';
+
+// Firestore security rules. These run on Google's servers for every read
+// and write from the app, so they are the real protection for user data:
+// the app's own checks can be bypassed, these cannot.
+//
+// Principle: deny by default, then allow only what each role needs.
+// There is no server code (free Spark plan): these rules are the only
+// check on stamps and rewards. Roles are never writable from the app;
+// they are set by hand in the Firebase console.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userDoc(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function codeDoc(code) {
+      return /databases/$(database)/documents/customerCodes/$(code);
+    }
+
+    // Staff and owner accounts (role set by hand in the console).
+    // (One read: if the doc doesn't exist, get() errors and the request is
+    // denied, which is what we want.)
+    function isStaffOrOwner() {
+      return isSignedIn()
+        && get(userDoc(request.auth.uid)).data.role in ['staff', 'owner'];
+    }
+
+    // Same format as CustomerCode in lib/core/customer_code.dart.
+    function isValidCode(code) {
+      return code is string && code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$');
+    }
+
+    // After this write, customerCodes/{code} exists and points to uid.
+    // Used so a profile can only use a code it really owns.
+    function codeWillBelongTo(code, uid) {
+      return existsAfter(codeDoc(code)) && getAfter(codeDoc(code)).data.uid == uid;
+    }
+
+    // ---- Loyalty rules. Must match LoyaltyRules in lib/core/cafe_config.dart
+    // (test/loyalty_rules_sync_test.dart checks they do). ----
+    function stampsPerReward() { return 8; }
+    function maxStampsPerScan() { return 5; }
+    // Most stamps per customer per UK day; 0 = no daily limit (the café's
+    // choice). LoyaltyRules.dailyStampCap: null means the same.
+    function dailyStampCap() { return 0; }
+
+    function ledgerDoc(id) {
+      return /databases/$(database)/documents/stampLedger/$(id);
+    }
+
+    function dayDoc(uid, day) {
+      return /databases/$(database)/documents/users/$(uid)/days/$(day);
+    }
+
+    // Midnight (UTC) at the start of a 'YYYY-MM-DD' day.
+    function dayStart(day) {
+      let p = day.split('-');
+      return timestamp.date(int(p[0]), int(p[1]), int(p[2]));
+    }
+
+    // The UK day of a stamp must be "now", allowing 1 hour early (British
+    // Summer Time starts the UK day at 23:00 UTC) and up to 3 days late
+    // (a till that was offline, syncing its queue later).
+    function isRecentDay(day) {
+      return day is string
+        && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.time >= dayStart(day) - duration.value(1, 'h')
+        && request.time < dayStart(day) + duration.value(72, 'h');
+    }
+
+    // How the three writes of a stamp check each other, within Firestore's
+    // limit on document reads per batch: the ledger entry's rule does the
+    // full check (quantity, cap, day, profile and counter changes); the
+    // profile and day-counter rules only make sure they belong to a ledger
+    // entry for this customer that's created in this same batch.
+
+    // Ledger entry [id] is new in this batch and is for customer [uid].
+    // Returns its data, or errors (= denied) if there's no such entry.
+    function newEntryFor(id, uid) {
+      let entry = getAfter(ledgerDoc(id)).data;
+      return !exists(ledgerDoc(id)) && entry.uid == uid ? entry : null;
+    }
+
+    // users/{uid}: one profile per Firebase Auth account.
+    match /users/{uid} {
+      // Fields the app may ever write. Anything else is rejected.
+      function allowedKeys() {
+        return ['email', 'role', 'stampCount', 'marketingOptIn', 'name', 'createdAt', 'customerCode'];
+      }
+
+      // Read your own profile only.
+      // Your own profile; staff/owner read customers' to show their card
+      // at the till.
+      allow read: if isSelf(uid) || isStaffOrOwner();
+
+      // Sign-up: create your own profile as a customer with no stamps,
+      // together with its customer code (same batch).
+      // Owner and staff accounts are set up by hand in the console.
+      allow create: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(allowedKeys())
+        && request.resource.data.keys().hasAll(['email', 'role', 'stampCount', 'marketingOptIn', 'customerCode'])
+        && request.resource.data.role == 'customer'
+        && request.resource.data.stampCount == 0
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.marketingOptIn is bool
+        && (!('name' in request.resource.data) || request.resource.data.name is string)
+        && (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time)
+        && isValidCode(request.resource.data.customerCode)
+        && codeWillBelongTo(request.resource.data.customerCode, uid);
+
+      // Edit your own profile: only the marketing choice and name.
+      // role, stampCount, email and customerCode are locked.
+      allow update: if isSelf(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['marketingOptIn', 'name'])
+        && request.resource.data.marketingOptIn is bool
+        && (!('name' in request.resource.data) || request.resource.data.name is string);
+
+      // Profiles made before codes existed: add a code, once.
+      allow update: if isSelf(uid)
+        && !('customerCode' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerCode'])
+        && isValidCode(request.resource.data.customerCode)
+        && codeWillBelongTo(request.resource.data.customerCode, uid);
+
+      // Till: add stamps to a customer (never yourself, never a staff or
+      // owner account). Only stampCount and lastLedgerId may change, and
+      // only together with a new ledger entry for exactly that change.
+      allow update: if isStaffOrOwner()
+        && request.auth.uid != uid
+        && resource.data.role == 'customer'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stampCount', 'lastLedgerId'])
+        && request.resource.data.lastLedgerId is string
+        && newEntryFor(request.resource.data.lastLedgerId, uid).quantity
+          == request.resource.data.stampCount - resource.data.stampCount;
+
+      // "Delete my account" (UK GDPR): customers may delete their own
+      // profile. Owner and staff accounts can't be deleted from the app.
+      allow delete: if isSelf(uid) && resource.data.role == 'customer';
+    }
+
+    // users/{uid}/days/{day} -> { stamps }: stamps given that UK day, for
+    // the daily cap. Only changes together with a new ledger entry.
+    match /users/{uid}/days/{day} {
+      allow read: if isSelf(uid) || isStaffOrOwner();
+
+      allow create, update: if isStaffOrOwner()
+        && request.resource.data.keys().hasOnly(['stamps'])
+        && matchesNewEntry(uid, day);
+
+      // Part of "Delete my account".
+      allow delete: if isSelf(uid);
+
+      // This day's counter rises by exactly the quantity of the new ledger
+      // entry for this customer and this day.
+      function matchesNewEntry(uid, day) {
+        let entry = newEntryFor(getAfter(userDoc(uid)).data.lastLedgerId, uid);
+        let before = resource == null ? 0 : resource.data.stamps;
+        return entry.day == day
+          && request.resource.data.stamps - before == entry.quantity;
+      }
+    }
+
+    // stampLedger/{id}: one entry per scan, never changed or deleted. The
+    // id is the scan's own random id, so the same scan can't count twice.
+    match /stampLedger/{id} {
+      allow read: if isStaffOrOwner()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      // A stamp entry, valid only with its matching profile and day
+      // counter changes in the same batch.
+      allow create: if isTillEntry()
+        && request.resource.data.type == 'stamp'
+        && isStampBatch(id, request.resource.data);
+
+      // Free drinks redeemed: takes a whole number of rewards' worth of
+      // stamps (8 per drink; leftovers carry over), never more than the
+      // customer has.
+      allow create: if isTillEntry()
+        && request.resource.data.type == 'redeem'
+        && isRedeemBatch(id, request.resource.data);
+
+      allow update, delete: if false;
+
+      // What every ledger entry needs: written by staff/owner about
+      // someone else, with the right fields and the server's time.
+      function isTillEntry() {
+        return isStaffOrOwner()
+          && request.resource.data.keys().hasOnly(['uid', 'type', 'quantity', 'day', 'staffUid', 'scannedAt', 'createdAt'])
+          && request.resource.data.staffUid == request.auth.uid
+          && request.resource.data.uid != request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.scannedAt is timestamp
+          && isRecentDay(request.resource.data.day);
+      }
+
+      function isRedeemBatch(id, entry) {
+        let profileBefore = get(userDoc(entry.uid)).data;
+        let profileAfter = getAfter(userDoc(entry.uid)).data;
+        let q = entry.quantity;
+        return q is int
+          && q <= -stampsPerReward()
+          && q % stampsPerReward() == 0
+          && profileBefore.role == 'customer'
+          && profileBefore.stampCount + q >= 0
+          && profileAfter.lastLedgerId == id
+          && profileAfter.stampCount == profileBefore.stampCount + q;
+      }
+
+      function isStampBatch(id, entry) {
+        let q = entry.quantity;
+        let profileBefore = get(userDoc(entry.uid)).data;
+        let profileAfter = getAfter(userDoc(entry.uid)).data;
+        let today = dayDoc(entry.uid, entry.day);
+        let todayBefore = exists(today) ? get(today).data.stamps : 0;
+        let todayAfter = getAfter(today).data.stamps;
+        return q is int
+          && q >= 1
+          && q <= maxStampsPerScan()
+          && profileBefore.role == 'customer'
+          && profileAfter.lastLedgerId == id
+          && profileAfter.stampCount == profileBefore.stampCount + q
+          && todayAfter == todayBefore + q
+          && (dailyStampCap() == 0 || todayAfter <= dailyStampCap());
+      }
+    }
+
+    // customerCodes/{code} → { uid }: lets staff find a customer from the
+    // code they scanned. Codes are unique because they can only be
+    // created, never overwritten: a clash fails and the app picks another.
+    match /customerCodes/{code} {
+      // Only the till (staff) and the owner look codes up.
+      allow read: if isStaffOrOwner();
+
+      // Claim a code for yourself, in the same batch that puts it on your
+      // profile (so nobody can claim spare codes).
+      allow create: if isSignedIn()
+        && isValidCode(code)
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && getAfter(userDoc(request.auth.uid)).data.customerCode == code;
+
+      // Regenerating a code (from the till) comes in a later step.
+      allow update: if false;
+
+      // Part of "Delete my account": only your own code.
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // ---- Menu: the owner edits it, every signed-in customer reads it.
+    // The café's public website reads it too, signed out: the categories
+    // and the items on sale (never the ones the owner has hidden). ----
+
+    function isOwner() {
+      return isSignedIn() && get(userDoc(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isShortText(value, maxLength) {
+      return value is string && value.size() <= maxLength;
+    }
+
+    // menuCategories/{id} -> { name, sortOrder }, e.g. "Hot drinks".
+    match /menuCategories/{id} {
+      // Just names like "Hot drinks", so anyone may read them.
+      allow read: if true;
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['name', 'sortOrder'])
+        && isShortText(request.resource.data.name, 40)
+        && request.resource.data.name.size() > 0
+        && request.resource.data.sortOrder is int;
+      allow delete: if isOwner();
+    }
+
+    // menuItems/{id}: one thing customers can order.
+    match /menuItems/{id} {
+      // Signed out (the website): only items on sale. A signed-out query
+      // must ask for available == true, or Firestore refuses all of it.
+      allow read: if isSignedIn() || resource.data.available == true;
+      allow create, update: if isOwner() && isValidMenuItem(request.resource.data);
+      allow delete: if isOwner();
+
+      function isValidMenuItem(item) {
+        return item.keys().hasOnly(['name', 'description', 'pricePence', 'categoryId', 'available', 'sortOrder', 'allergens', 'updatedAt'])
+          && item.keys().hasAll(['name', 'pricePence', 'categoryId', 'available', 'sortOrder'])
+          && isShortText(item.name, 60)
+          && item.name.size() > 0
+          && (!('description' in item) || isShortText(item.description, 200))
+          // Whole pence, up to £1,000 (catches a typo like 280000).
+          && item.pricePence is int
+          && item.pricePence >= 0
+          && item.pricePence <= 100000
+          && isShortText(item.categoryId, 100)
+          && item.available is bool
+          && item.sortOrder is int
+          // The UK's 14 allergens (same ids as lib/core/allergens.dart).
+          && (!('allergens' in item) || (item.allergens is list
+            && item.allergens.hasOnly(['celery', 'gluten', 'crustaceans', 'eggs', 'fish', 'lupin', 'milk', 'molluscs', 'mustard', 'nuts', 'peanuts', 'sesame', 'soya', 'sulphites'])))
+          && (!('updatedAt' in item) || item.updatedAt == request.time);
+      }
+    }
+
+    // promos/{id}: offers on customers' Home. The owner writes them,
+    // every signed-in customer reads them, and the café's public website
+    // reads the ones switched on (never the hidden ones). A signed-out
+    // query must ask for active == true, or Firestore refuses all of it.
+    match /promos/{id} {
+      allow read: if isSignedIn() || resource.data.active == true;
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['title', 'description', 'active', 'endsOn', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['title', 'active'])
+        && isShortText(request.resource.data.title, 60)
+        && request.resource.data.title.size() > 0
+        && (!('description' in request.resource.data) || isShortText(request.resource.data.description, 200))
+        && request.resource.data.active is bool
+        // Last day it shows, as 'YYYY-MM-DD' (UK).
+        && (!('endsOn' in request.resource.data) || (request.resource.data.endsOn is string
+          && request.resource.data.endsOn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time);
+      allow delete: if isOwner();
+    }
+
+    // Everything else is denied until a later phase opens it up.
+  }
+}

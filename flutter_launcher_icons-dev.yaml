@@ -1,0 +1,13 @@
+# App icon for the dev flavor: the same cup on a dark background, so the
+# dev and prod apps are easy to tell apart on one phone.
+#   dart run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: "branding/demo_cafe/icon_dev.png"
+  android: "ic_launcher"
+  adaptive_icon_background: "#1F2419"
+  adaptive_icon_foreground: "branding/demo_cafe/icon_foreground.png"
+  adaptive_icon_monochrome: "branding/demo_cafe/icon_foreground.png"
+  # The artwork is already sized for the safe zone, so no extra shrinking.
+  adaptive_icon_foreground_inset: 0
+  min_sdk_android: 21
+  ios: false
