@@ -30,6 +30,18 @@ more at once. With no wifi, stamps are saved on the tablet and sync later.
 **Owners** see today's totals (never a list of customers), edit the menu
 (prices, the UK's 14 allergens, hide what's sold out) and post offers.
 
+## The café website
+
+![Café website: sign up, stamp card and offers](docs/images/website.png)
+
+![Café website: the owner's menu with prices and allergens](docs/images/website-menu.png)
+
+A fast, static website for each café, the part people find on Google. Its
+menu, prices, allergens and offers come straight from what the owner edits in
+the app (read at build time, so visitors never use up the café's database
+allowance). **Sign up** and **Sign in** open the app in the browser. No
+cookies or trackers, so no cookie banner.
+
 ## Owner insights (analytics demo)
 
 ![Owner insights overview](docs/images/insights-overview.png)
